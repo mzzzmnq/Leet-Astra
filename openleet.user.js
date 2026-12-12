@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Leet Astra
 // @namespace    opencode-leet
-// @version      3.6.1
+// @version      3.8.1
 // @description  在 LeetCode 题目页嵌入 AI 对话面板：分步提示 / 讲代码+复杂度 / Debug 报错 / 代码批注 / Python 知识点。纯前端，直接用你自己的 API key。
 // @author       opencode-leet
 // @match        https://leetcode.com/problems/*
@@ -27,7 +27,7 @@
  *
  *   browser (leetcode.com)  --GM_xmlhttpRequest-->  <baseUrl>/chat/completions
  *
- * 默认使用智谱 GLM-4.7-Flash；可切换 OpenRouter 免费编码模型。
+ * 支持 OpenAI GPT 与 OpenRouter 免费模型。
  *
  * 为什么必须用 GM_xmlhttpRequest：多数模型服务不返回 CORS 头，页面里的 fetch 会被
  * 浏览器拦；油猴的 GM_xmlhttpRequest 在扩展层发请求，可绕过 CORS。API key 存在
@@ -42,7 +42,7 @@
  *
  * 注意：必须通过 Tampermonkey 安装。若检测不到 GM_xmlhttpRequest（例如被当作普通
  * 网页脚本加载），会退回 fetch —— 那样会因 CORS 失败。
- * 模型请求发往所选供应商；`@connect *` 保留用于可配置的 LeetNote 服务地址。
+ * 模型请求发往所选供应商；`@connect *` 保留用于可配置的 Gote 服务地址。
  */
 (function () {
   "use strict";
@@ -113,50 +113,56 @@
   /* ----------------------------------------------------------------- config */
   const DEFAULTS = {
     apiKey: "", // 兼容旧配置（会迁移到下面的 keys）
-    // 默认使用智谱免费 GLM-4.7-Flash。
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    model: "glm-4.7-flash",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-6.2-sol",
+    reasoningEffort: "",
     includeCode: true,
     mode: "hint",
     fontSize: 14,
     // 每个供应商各存一把 key —— 切换供应商时不会把 A 家的 key 发到 B 家
-    keys: { zhipu: "", openrouter: "" },
-    // ---- 导出到 LeetNote ----
+    keys: { openai: "", openrouter: "" },
+    // ---- 导出到 Gote ----
     leetnoteUrl: "http://127.0.0.1:8080",
     leetnoteToken: "",
     includeAi: true,
   };
-  const cfg = { ...DEFAULTS, ...(store.get("config") || {}) };
+  const savedConfig = store.get("config") || {};
+  const cfg = { ...DEFAULTS, ...savedConfig };
   const PROVIDERS = {
-    zhipu: { label: "智谱 · 免费", baseUrl: "https://open.bigmodel.cn/api/paas/v4", keyUrl: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
-      tip: "GLM-4.7-Flash 免费调用，适合中文题解和代码问答。需要智谱 API Key，高峰期可能限流。" },
+    openai: { label: "OpenAI", baseUrl: "https://api.openai.com/v1", keyUrl: "https://platform.openai.com/api-keys",
+      tip: "使用已领取额度的 API 组织下的项目 Key。" },
     openrouter: { label: "OpenRouter · 免费", baseUrl: "https://openrouter.ai/api/v1", keyUrl: "https://openrouter.ai/settings/keys",
       tip: "需要单独注册 OpenRouter 并创建 API Key。仅使用免费版本，并限制输入、输出和单次请求价格为零。免费额度或容量不足时，请切换模型。" },
   };
   const providerForBase = base => Object.keys(PROVIDERS).find(p =>
     PROVIDERS[p].baseUrl === String(base || "").replace(/\/+$/, ""));
   // Migrate only keys belonging to a recognized endpoint; discard retired keys.
-  const savedProvider = providerForBase(cfg.baseUrl);
-  cfg.keys = { zhipu: String(cfg.keys?.zhipu || ""), openrouter: String(cfg.keys?.openrouter || "") };
+  const savedProvider = providerForBase(savedConfig.baseUrl);
+  cfg.keys = { openai: String(cfg.keys?.openai || ""), openrouter: String(cfg.keys?.openrouter || "") };
   if (savedProvider && cfg.apiKey && !cfg.keys[savedProvider]) cfg.keys[savedProvider] = cfg.apiKey;
   cfg.apiKey = "";
-  if (!savedProvider) { cfg.baseUrl = DEFAULTS.baseUrl; cfg.model = DEFAULTS.model; }
+  if (savedConfig.baseUrl && !savedProvider) cfg.baseUrl = PROVIDERS.openrouter.baseUrl;
   const saveCfg = () => store.set("config", cfg);
-  const currentProvider = () => providerForBase(cfg.baseUrl) || "zhipu";
+  const currentProvider = () => providerForBase(cfg.baseUrl) || "openai";
   const goBase = () => PROVIDERS[currentProvider()].baseUrl;
   const chatUrl = () => goBase() + "/chat/completions";
-  // Official free pricing checked 2026-10-24; use explicit free variants.
-  const ZHIPU_MODELS = [
-    { id: "glm-4.7-flash", label: "GLM-4.7-Flash · 免费", tip: "中文解题、代码解释与轻量推理。" },
+  const GPT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+  const EFFORT_LABELS = { "": "模型默认", none: "关闭", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
+  const OPENAI_MODELS = [
+    { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: GPT_EFFORTS },
+    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", efforts: GPT_EFFORTS },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", efforts: ["none", ...GPT_EFFORTS] },
+    { id: "gpt-6-luna", label: "GPT-6 Luna", efforts: ["none", ...GPT_EFFORTS] },
   ];
   const OPENROUTER_MODELS = [
     { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra · 免费", tip: "编程使用榜活跃，适合复杂推理和代码排错。" },
-    { id: "cohere/north-mini-code:free", label: "North Mini Code · 免费", tip: "专门面向代码生成和软件工程的轻量模型。" },
+    { id: "recursive/flint-v1.1:free", label: "Flint 1.1 · 免费" },
   ];
   function modelsForBase() {
-    return currentProvider() === "openrouter" ? OPENROUTER_MODELS : ZHIPU_MODELS;
+    return currentProvider() === "openrouter" ? OPENROUTER_MODELS : OPENAI_MODELS;
   }
   if (!modelsForBase().some(m => m.id === cfg.model)) cfg.model = modelsForBase()[0].id;
+  const effortFor = model => model?.efforts?.includes(cfg.reasoningEffort) ? cfg.reasoningEffort : "";
   saveCfg();
 
   /* ----------------------------------------------------------------- skills */
@@ -453,11 +459,14 @@
     let msg = "";
     try {
       const parsed = JSON.parse(body);
+      if (currentProvider() === "openai" && parsed?.error?.code === "insufficient_quota") {
+        return "OpenAI API 额度不足，请检查这把 Key 所属组织的账单与赠送额度。";
+      }
       msg = parsed?.message || parsed?.error?.message || parsed?.error?.type || "";
     } catch {
       msg = String(body || "");
     }
-    msg = String(msg).slice(0, 300);
+    msg = String(msg).replace(/sk-[A-Za-z0-9_.*-]+/g, "[已隐藏]").slice(0, 300);
     if (status === 402 && currentProvider() === "openrouter") {
       return `免费模型请求被拒绝（HTTP 402），请切换其他免费模型。${msg ? "服务商提示：" + msg : ""}`;
     }
@@ -501,6 +510,7 @@
       }
 
       const requestBody = { ...payload, stream: true };
+      delete requestBody.reasoning_effort;
       if (currentProvider() === "openrouter") {
         if (!OPENROUTER_MODELS.some(model => model.id === payload.model)) {
           reject(new Error("当前模型已不在免费列表中，请重新选择免费模型。"));
@@ -508,6 +518,17 @@
         }
         // Enforce zero pricing even if a free promotion ends or routing changes.
         requestBody.provider = { max_price: { prompt: 0, completion: 0, request: 0 } };
+      } else {
+        const model = OPENAI_MODELS.find(m => m.id === payload.model);
+        if (!model) {
+          reject(new Error("请选择可用的 OpenAI 模型。"));
+          return;
+        }
+        delete requestBody.provider;
+        requestBody.messages = payload.messages.map(message =>
+          message.role === "system" ? { ...message, role: "developer" } : message);
+        const effort = effortFor(model);
+        if (effort) requestBody.reasoning_effort = effort;
       }
 
       let lastLen = 0;
@@ -528,7 +549,7 @@
       };
       const consume = (text) => {
         if (settled) return;
-        buffer += text;
+        buffer = (buffer + text).replace(/\r\n/g, "\n");
         let split;
         while ((split = buffer.indexOf("\n\n")) >= 0) {
           const chunk = buffer.slice(0, split);
@@ -540,7 +561,7 @@
             const json = safeJson(data);
             if (!json) continue;
             if (json.error) {
-              settle(reject, new Error(json.error.message || "上游返回错误"));
+              settle(reject, new Error(errorText(200, data)));
               return;
             }
             const delta = json.choices && json.choices[0] && json.choices[0].delta;
@@ -591,7 +612,12 @@
             if (msg) {
               if (msg.reasoning_content) onReasoning(msg.reasoning_content);
               if (msg.content) onDelta(msg.content);
+              received = Boolean(msg.content || msg.reasoning_content);
             }
+          }
+          if (!received) {
+            settle(reject, new Error("模型没有返回内容，请重试或切换模型。"));
+            return;
           }
           settle(resolve, true);
         },
@@ -710,7 +736,9 @@
 .ocleet-provider-info a{color:var(--ocleet-accent)}
 .ocleet-settings-notes{border-top:1px solid var(--ocleet-line);padding-top:10px}
 .ocleet-settings-notes summary{cursor:pointer;color:var(--ocleet-muted);font-size:12px}
-.ocleet-settings-notes .ocleet-field,.ocleet-settings-notes .ocleet-check{margin-top:10px}
+.ocleet-settings-notes .ocleet-field,.ocleet-settings-notes .ocleet-check,.ocleet-settings-notes .ocleet-btn{margin-top:10px}
+.ocleet-gote-status,.ocleet-gote-help{margin:8px 0 0;line-height:1.5}
+.ocleet-gote-help{color:var(--ocleet-muted);font-size:12px}
 .ocleet-field input[readonly]{color:var(--ocleet-subtle)}
 @keyframes ocleet-blink{0%,50%{opacity:1}50.01%,100%{opacity:0}}
 @media(max-height:600px){.ocleet-panel{height:calc(100dvh - 24px);bottom:12px}.ocleet-composer{padding:8px 12px}.ocleet-mode-row{padding-top:6px}}
@@ -817,7 +845,7 @@
       </div>
     </div>
     <div class="ocleet-settings" data-ocleet="settings-box" hidden>
-      <div class="ocleet-settings-title">模型与偏好<button class="ocleet-btn" type="button" data-ocleet="settings-done">完成</button></div>
+      <div class="ocleet-settings-title"><span>模型与偏好 <small class="ocleet-muted">v3.8.0</small></span><button class="ocleet-btn" type="button" data-ocleet="settings-done">完成</button></div>
       <div class="ocleet-preferences"><span>字号</span>
         <div class="ocleet-font-controls" role="group" aria-label="对话字号">
           <button class="ocleet-icon" type="button" data-ocleet="font-decrease" aria-label="缩小字体" title="缩小字体">A−</button>
@@ -827,18 +855,26 @@
         <kbd title="打开 / 收起助手">Alt ⇧ A</kbd>
       </div>
       <div class="ocleet-section-label">模型连接</div><label class="ocleet-field"><span>供应商</span><select data-ocleet="provider">
-        <option value="zhipu">智谱 GLM（免费）</option>
+        <option value="openai">OpenAI · GPT</option>
         <option value="openrouter">OpenRouter · 免费编码模型</option>
       </select></label>
-      <label class="ocleet-field"><span>API Key（当前供应商）</span><input type="password" data-ocleet="apikey" placeholder="粘贴你该供应商的 API Key" autocomplete="off" /></label>
+      <label class="ocleet-field"><span>API Key</span><input type="password" data-ocleet="apikey" placeholder="粘贴 API Key" autocomplete="off" /></label>
+      <button class="ocleet-btn" type="button" data-ocleet="forget-key" hidden>清除当前 Key</button>
       <label class="ocleet-field"><span>接口地址（随供应商切换）</span><input type="text" data-ocleet="baseurl" readonly /></label>
-      <label class="ocleet-field"><span>免费模型</span><select data-ocleet="model"></select></label>
+      <label class="ocleet-field"><span>模型</span><select data-ocleet="model"></select></label>
+      <label class="ocleet-field" data-ocleet="effort-field"><span>思考强度</span><select data-ocleet="effort"></select></label>
       <div class="ocleet-provider-info"><p data-ocleet="provider-tip"></p><p data-ocleet="model-tip"></p><a data-ocleet="key-link" target="_blank" rel="noopener noreferrer">获取当前供应商的 API Key ↗</a></div>
       <div class="ocleet-section-label">题目上下文</div><label class="ocleet-check"><input type="checkbox" data-ocleet="include-code" /><span>把当前编辑器里的代码发给模型</span></label>
 
-      <details class="ocleet-settings-notes"><summary>LeetNote 笔记设置</summary><label class="ocleet-field"><span>LeetNote 地址</span><input type="text" data-ocleet="leetnote-url" placeholder="http://127.0.0.1:8080" /></label>
-      <label class="ocleet-field"><span>LeetNote 令牌（ln_…）</span><input type="password" data-ocleet="leetnote-token" placeholder="ln_…" autocomplete="off" /></label>
-      <label class="ocleet-check"><input type="checkbox" data-ocleet="include-ai" /><span>导入时把最近一次 AI 讲解写进笔记正文</span></label></details>
+      <details class="ocleet-settings-notes" data-ocleet="gote-settings">
+        <summary>Gote 连接设置</summary>
+        <p id="ocleet-gote-status" class="ocleet-provider-info ocleet-gote-status" data-ocleet="gote-import-status" role="status" hidden></p>
+        <label class="ocleet-field"><span>Gote API 地址</span><input type="url" data-ocleet="leetnote-url" placeholder="http://127.0.0.1:8080" aria-describedby="ocleet-gote-status" /></label>
+        <label class="ocleet-field"><span>Gote 令牌（ln_…）</span><input type="password" data-ocleet="leetnote-token" placeholder="粘贴 Gote 令牌" autocomplete="off" aria-describedby="ocleet-gote-status ocleet-gote-help" /></label>
+        <p id="ocleet-gote-help" class="ocleet-gote-help">可在 Gote 的 <code>leetnote-api</code> 目录运行 <code>go run ./cmd/token -user &lt;用户名&gt; -name LeetAstra</code> 获取令牌。</p>
+        <label class="ocleet-check"><input type="checkbox" data-ocleet="include-ai" /><span>导入时把最近一次 AI 讲解写进笔记正文</span></label>
+        <button class="ocleet-btn primary" type="button" data-ocleet="gote-save-import">保存并存入 Gote</button>
+      </details>
     </div>
     <div class="ocleet-control-bar"><div id="ocleet-mode" aria-label="AI 功能" data-ocleet="tabs" class="ocleet-actions"></div><button type="button" class="ocleet-model-picker" data-ocleet="model-shortcut" aria-label="选择模型"></button></div>
     <div class="ocleet-work-tools"><button class="ocleet-btn" type="button" data-ocleet="read">读取测试用例</button><button class="ocleet-btn" type="button" data-ocleet="read-code">读取当前代码</button><button class="ocleet-btn" type="button" data-ocleet="open-debugger">逐行调试</button></div>
@@ -856,8 +892,8 @@
       <div class="ocleet-composer-row">
         <details class="ocleet-note-tools" data-ocleet="note-tools"><summary title="笔记与对话操作">更多 ···</summary><div class="ocleet-note-menu">
           <button class="ocleet-btn" type="button" data-ocleet="clear">清空本题对话</button>
-          <button class="ocleet-btn" type="button" data-ocleet="import">存入 LeetNote</button>
-          <button class="ocleet-btn" type="button" data-ocleet="start-leetnote" title="通过本机启动器启动 LeetNote 全部服务">启动 LeetNote</button>
+          <button class="ocleet-btn" type="button" data-ocleet="import">存入 Gote</button>
+          <button class="ocleet-btn" type="button" data-ocleet="start-leetnote" title="通过本机启动器启动 Gote 全部服务">启动 Gote</button>
         </div></details>
         <div class="ocleet-btns">
           <button class="ocleet-btn" type="button" data-ocleet="stop-reply" hidden>停止回答</button>
@@ -879,11 +915,20 @@
   const tabsEl = $("tabs");
   const modelSelect = $("model");
   const apiKeyInput = $("apikey");
+  function renderKeyInput() {
+    apiKeyInput.value = "";
+    const saved = Boolean(providerKey(currentProvider()));
+    apiKeyInput.placeholder = saved ? "已保存，可粘贴新 Key" : "粘贴 API Key";
+    $("forget-key").hidden = !saved;
+  }
   const providerSelect = $("provider");
   const baseUrlInput = $("baseurl");
   const includeCodeEl = $("include-code");
 
   const settingsBox = $("settings-box");
+  const goteSettings = $("gote-settings");
+  const goteImportStatus = $("gote-import-status");
+  const goteSaveImportButton = $("gote-save-import");
   const leetnoteUrlInput = $("leetnote-url");
   const leetnoteTokenInput = $("leetnote-token");
   const includeAiEl = $("include-ai");
@@ -1360,8 +1405,8 @@
     }
   }
 
-  /* ---------------------------------------------------------- LeetNote export */
-  // 把当前题目 + 代码（可选带上 AI 讲解）存进本机 LeetNote。
+  /* ---------------------------------------------------------- Gote export */
+  // 把当前题目 + 代码（可选带上 AI 讲解）存进本机 Gote。
   // 走 GM_xmlhttpRequest：扩展层发请求可绕过 CORS/PNA，本机 :8080 直达。
   function gmFetch(method, url, headers, body) {
     return new Promise((resolve, reject) => {
@@ -1376,13 +1421,48 @@
         data: body,
         timeout: 20000,
         onload: (r) => resolve(r),
-        ontimeout: () => reject(new Error("请求 LeetNote 超时")),
-        onerror: () => reject(new Error("连不上 LeetNote，确认它在 " + leetnoteBase() + " 运行")),
+        ontimeout: () => reject(new Error("请求 Gote 超时")),
+        onerror: () => reject(new Error("连不上 Gote，确认它在 " + leetnoteBase() + " 运行")),
       });
     });
   }
 
-  const leetnoteBase = () => (cfg.leetnoteUrl || DEFAULTS.leetnoteUrl).replace(/\/+$/, "");
+  const leetnoteBase = () => (String(cfg.leetnoteUrl || "").trim() || DEFAULTS.leetnoteUrl).replace(/\/+$/, "");
+  const normalizeLeetNoteToken = value => String(value || "").trim().replace(/^(?:Authorization:\s*)?Bearer(?:\s+|$)/i, "");
+
+  function setLeetNoteStatus(message) {
+    goteImportStatus.hidden = !message;
+    goteImportStatus.textContent = message ? "尚未存入 Gote。" + message : "";
+  }
+
+  function saveLeetNoteSettings() {
+    cfg.leetnoteUrl = leetnoteUrlInput.value.trim() || DEFAULTS.leetnoteUrl;
+    cfg.leetnoteToken = normalizeLeetNoteToken(leetnoteTokenInput.value);
+    cfg.includeAi = includeAiEl.checked;
+    if (saveCfg()) return true;
+    setLeetNoteStatus("无法保存 Gote 设置。请检查脚本存储权限后重试。");
+    return false;
+  }
+
+  function requireLeetNoteSetting(message, input) {
+    $("note-tools").open = false;
+    setLeetNoteStatus(message);
+    settingsVisibility.setVisible(true);
+    goteSettings.open = true;
+    input.focus();
+    return false;
+  }
+
+  function validateLeetNoteSettings(base, token) {
+    if (!token) return requireLeetNoteSetting("请粘贴 Gote 令牌，再点击「保存并存入 Gote」。", leetnoteTokenInput);
+    if (!/^ln_[a-z0-9]+$/i.test(token)) return requireLeetNoteSetting("请输入以 ln_ 开头的完整 Gote 令牌。", leetnoteTokenInput);
+    let url;
+    try { url = new URL(base); } catch { /* Invalid URL. */ }
+    if (!url || !/^https?:\/\//i.test(base) || url.username || url.password || /[?#]/.test(base)) {
+      return requireLeetNoteSetting("请输入有效的 Gote API 地址，例如 http://127.0.0.1:8080。", leetnoteUrlInput);
+    }
+    return true;
+  }
 
   async function probeLeetNoteServices() {
     const targets = [
@@ -1395,9 +1475,10 @@
         onload: response => {
           let ready = response.status >= 200 && response.status < 300;
           if (name !== "网页" && ready) {
-            try { const data = JSON.parse(response.responseText); ready = data.service === (name === "AI" ? "leetnote-ai" : "leetnote-api") && data.database === "ok"; }
+            try { const data = JSON.parse(response.responseText); ready = data.service === (name === "AI" ? "leetnote-ai" : "leetnote-api") && data.database === "ok" && (!data.status || data.status === "ok"); }
             catch { ready = false; }
           }
+          if (name === "网页" && ready) ready = /<title[^>]*>[^<]*(?:Gote|LeetNote)[^<]*<\/title>/i.test(response.responseText || "");
           resolve({ name, ready });
         },
         onerror: () => resolve({ name, ready: false }),
@@ -1410,11 +1491,11 @@
     const button = $("start-leetnote");
     if (button.disabled) return;
     if (IS_DEMO) {
-      addMessage("assistant", "离线演示不会启动本机服务。实际使用前请按 README 安装 LeetNote 启动器。");
+      addMessage("assistant", "离线演示不会启动本机服务。实际使用前请按 README 安装 Gote 启动器。");
       return;
     }
     if (!/^http:\/\/(?:127\.0\.0\.1|localhost):8080\/?$/i.test(leetnoteBase())) {
-      addMessage("assistant", "启动器仅用于本机默认端口的 LeetNote。当前配置不是本机 8080 地址，请在服务所在电脑启动。");
+      addMessage("assistant", "启动器仅用于本机默认端口的 Gote。当前配置不是本机 8080 地址，请在服务所在电脑启动。");
       return;
     }
     button.disabled = true;
@@ -1430,15 +1511,15 @@
       do {
         states = await probeLeetNoteServices();
         if (states.every(service => service.ready)) {
-          note.textContent = "LeetNote 的 API / 数据库、AI 和网页服务已就绪。Redis 为可选服务。现在可以点击「存入 LeetNote」。";
+          note.textContent = "Gote 的 API / 数据库、AI 和网页服务已就绪。Redis 为可选服务。现在可以点击「存入 Gote」。";
           return;
         }
-        note.textContent = "等待 LeetNote 启动：" + states.map(service => service.name + (service.ready ? " ✓" : " 等待中")).join("；") + "。数据库恢复时会先等待其就绪，请勿重复点击（最多等待 4 分钟）。";
+        note.textContent = "等待 Gote 启动：" + states.map(service => service.name + (service.ready ? " ✓" : " 等待中")).join("；") + "。数据库恢复时会先等待其就绪，请勿重复点击（最多等待 4 分钟）。";
         await new Promise(resolve => setTimeout(resolve, 2000));
       } while (Date.now() < deadline);
       note.textContent = "未能确认全部服务就绪：" + states.filter(service => !service.ready).map(service => service.name).join("、") + "。请确认本机 Leet Astra 的 scripts 目录也已更新，并允许浏览器打开外部应用。排查日志：%TEMP%\\openleet-leetnote.start.err.log 和 %TEMP%\\openleet-leetnote.start.out.log。";
     } catch (error) {
-      note.textContent = "无法启动 LeetNote：" + error.message + "。请按 README 检查本机启动器。";
+      note.textContent = "无法启动 Gote：" + error.message + "。请按 README 检查本机启动器。";
     } finally {
       button.disabled = false;
     }
@@ -1454,13 +1535,14 @@
     return DIFFICULTY_MAP[t] || "";
   }
 
-  // 标题形如「1. 两数之和」/「1.Two Sum」——取出题号；取不到就留空（LeetNote 允许没有题号）
+  // 标题形如「1. 两数之和」/「1.Two Sum」——取出题号；取不到就留空（Gote 允许没有题号）
   function parseLeetCodeId(title) {
     const m = String(title || "").match(/^\s*(\d+)\s*[.、]/);
-    return m ? Number(m[1]) : null;
+    const id = m ? Number(m[1]) : 0;
+    return id >= 1 && id <= 9999 ? id : null;
   }
 
-  // LeetNote 会自己用题号拼标题；页面标题里已经带了题号，去掉避免「1. 1. Two Sum」
+  // Gote 会自己用题号拼标题；页面标题里已经带了题号，去掉避免「1. 1. Two Sum」
   function cleanTitle(title) {
     return String(title || "")
       .replace(/^\s*\d+\s*[.、]\s*/, "")
@@ -1474,14 +1556,57 @@
     return "";
   }
 
-  async function importToLeetNote() {
-    syncConversation();
-    const token = (cfg.leetnoteToken || "").trim();
-    if (!token) {
-      addMessage("assistant", "还没配置 LeetNote 令牌。点右上角 ⚙ 填入（在 LeetNote 里用 `go run ./cmd/token -user <用户名>` 生成）。");
-      settingsVisibility.setVisible(true);
-      return;
+  function normalizeImportLanguage(raw) {
+    const language = (raw || "").trim().toLowerCase();
+    if (/^python\s*[23]$/.test(language)) return "python";
+    if (/^c\+\+\s*(?:17|20|23)$/.test(language)) return "cpp";
+    return language === "plaintext" ? "" : language;
+  }
+
+  // 只记住尚未确认的操作。令牌、题解和 AI 正文只在计算摘要时使用。
+  // 在发请求前保存编号，即使页面在收到响应前被刷新也能重试。
+  const GOTE_PENDING = "gote-pending-imports";
+  let pendingInMemory;
+  function pendingImports() {
+    const saved = pendingInMemory ?? store.get(GOTE_PENDING, []);
+    return Array.isArray(saved) ? saved.filter(item =>
+      /^[a-f0-9]{64}$/.test(item?.hash) && /^[a-f0-9-]{36}$/.test(item?.id)) : [];
+  }
+
+  function savePendingImports(items) {
+    pendingInMemory = store.set(GOTE_PENDING, items) ? undefined : items;
+  }
+
+  async function reserveImportId(base, token, body) {
+    const input = new TextEncoder().encode(JSON.stringify([base, token, body]));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+    const hash = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+    const pending = pendingImports();
+    const previous = pending.find(item => item.hash === hash);
+    if (previous) return previous.id;
+    const id = crypto.randomUUID();
+    savePendingImports([...pending.slice(-15), { hash, id }]);
+    return id;
+  }
+
+  function forgetImportId(id) {
+    savePendingImports(pendingImports().filter(item => item.id !== id));
+  }
+
+  async function importToLeetNote(saveSettings = false) {
+    const button = $("import");
+    if (button.disabled) return;
+    if (saveSettings && !saveLeetNoteSettings()) return;
+    const base = leetnoteBase();
+    const token = normalizeLeetNoteToken(cfg.leetnoteToken);
+    if (!validateLeetNoteSettings(base, token)) return;
+    setLeetNoteStatus("");
+    if (saveSettings) {
+      leetnoteTokenInput.value = token;
+      settingsVisibility.setVisible(false);
+      $("settings").focus({ preventScroll: true });
     }
+    syncConversation();
 
     const problem = { ...readProblem(), ...readCode() };
     if (!problem.slug) {
@@ -1491,54 +1616,72 @@
 
     const solutions = [];
     if (problem.code && problem.code.trim()) {
-      solutions.push({
-        language: problem.lang || readLanguageLabel() || "python",
-        code: problem.code,
-      });
+      if (problem.codeIncomplete) {
+        addMessage("assistant", "当前只读到了编辑器里可见的代码。请等 LeetCode 编辑器加载完成，再存入 Gote。");
+        return;
+      }
+      const language = normalizeImportLanguage(problem.lang) || normalizeImportLanguage(readLanguageLabel());
+      if (!language) {
+        addMessage("assistant", "没有识别到代码语言。请在 LeetCode 编辑器中重新选择语言后再存入 Gote。");
+        return;
+      }
+      solutions.push({ language, code: problem.code });
     }
 
+    const id = parseLeetCodeId(problem.title);
     const body = {
       problem: {
         title_slug: problem.slug,
-        title: cleanTitle(problem.title) || problem.slug,
-        leetcode_id: parseLeetCodeId(problem.title),
+        title: (id === null ? (problem.title || "").trim() : cleanTitle(problem.title)) || problem.slug,
+        leetcode_id: id ?? undefined,
         difficulty: normalizeDifficulty(problem.difficulty),
-        url: problem.url,
+        url: problem.url || undefined,
       },
       content_md: cfg.includeAi ? lastAssistantText() : "",
       solutions,
       source: "openleet",
     };
 
-    const note = addMessage("assistant", "正在存入 LeetNote…");
+    const note = addMessage("assistant", "正在存入 Gote…");
+    button.disabled = goteSaveImportButton.disabled = true;
     try {
+      body.request_id = await reserveImportId(base, token, body);
       const res = await gmFetch(
         "POST",
-        leetnoteBase() + "/api/v1/import/note",
+        base + "/api/v1/import/note",
         { "Content-Type": "application/json", Authorization: "Bearer " + token },
         JSON.stringify(body),
       );
 
-      let data = {};
-      try {
-        data = JSON.parse(res.responseText);
-      } catch {
-        /* 非 JSON 响应，下面按状态码兜底 */
-      }
+      let data;
+      try { data = JSON.parse(res.responseText); } catch { /* 网页或代理可能返回非 JSON。 */ }
 
-      if (res.status >= 200 && res.status < 300) {
-        const action = data.note_created ? "新建" : "更新";
-        const linked = data.problem_created ? "，题目一并新建" : "，已关联已有题目";
-        note.innerHTML = renderMarkdown(`✅ 已${action}笔记：**${data.note?.title || problem.title}**${linked}`);
-      } else if (res.status === 401) {
-        note.innerHTML = renderMarkdown("❌ 令牌无效或已被吊销，去 LeetNote 重新生成后更新 ⚙ 里的配置。");
+      if (res.status === 401) {
+        note.textContent = "❌ Gote 令牌无效或已被吊销，请重新生成并更新 ⚙ 中的令牌。";
+      } else if (res.status >= 200 && res.status < 300) {
+        if (Number.isInteger(data?.note?.id) && data.note.id > 0 &&
+            typeof data.note_created === "boolean" && typeof data.problem_created === "boolean") {
+          forgetImportId(body.request_id);
+          const title = data.note.title || body.problem.title;
+          const linked = data.problem_created ? "，题目一并新建" : "，已关联已有题目";
+          note.textContent = data.note_created
+            ? `✅ 已在 Gote 新建刷题笔记「${title}」${linked}。`
+            : `✅ 上次已存入 Gote 刷题笔记「${title}」，本次未重复创建。`;
+        } else {
+          note.textContent = "❌ Gote 返回了无法识别的导入结果。请检查 Gote 地址是否指向 API 服务（默认 http://127.0.0.1:8080）。";
+        }
       } else {
-        note.innerHTML = renderMarkdown(`❌ 存入失败（HTTP ${res.status}）：${data.error?.message || ""}`);
+        // 编号冲突意味着旧笔记已删除或内容不符，下一次明确保存需要新编号。
+        if (res.status === 409 && data?.error?.message) forgetImportId(body.request_id);
+        const detail = data?.error?.message || (res.status === 404 ? "请检查 Gote 地址是否提供 /api/v1/import/note。" : "请检查 Gote 服务状态。");
+        note.textContent = `❌ 存入 Gote 失败（HTTP ${res.status}）。${detail}`;
       }
     } catch (err) {
-      note.innerHTML = renderMarkdown(`❌ 存入失败：${err.message || String(err)}`);
+      note.textContent = `❌ 存入 Gote 失败。${err.message || String(err)}`;
+    } finally {
+      button.disabled = goteSaveImportButton.disabled = false;
+      scroll();
     }
-    scroll();
   }
 
   /* ------------------------------------------------------------------- wiring */
@@ -1585,10 +1728,19 @@
   function renderModelInfo() {
     const provider = PROVIDERS[currentProvider()];
     const model = modelsForBase().find(m => m.id === cfg.model);
+    const effortSelect = $("effort");
+    $("effort-field").hidden = !model?.efforts;
+    effortSelect.replaceChildren();
+    if (model?.efforts) {
+      for (const effort of ["", ...model.efforts]) effortSelect.add(new Option(EFFORT_LABELS[effort], effort));
+      cfg.reasoningEffort = effortFor(model);
+      effortSelect.value = cfg.reasoningEffort;
+    }
     $("provider-tip").textContent = provider.tip;
     $("model-tip").textContent = model?.tip || "";
     $("key-link").href = provider.keyUrl;
-    $("model-shortcut").textContent = (model?.label || cfg.model).replace(" · 免费", "") + " ▾";
+    const strength = effortFor(model);
+    $("model-shortcut").textContent = (model?.label || cfg.model).replace(" · 免费", "") + (strength ? " · " + EFFORT_LABELS[strength] : "") + " ▾";
     $("model-shortcut").title = (model?.label || cfg.model) + " · 点击切换";
   }
 
@@ -1604,7 +1756,7 @@
     if (result.reason === "no-key") {
       if (!verifyKey._greeted) {
         verifyKey._greeted = true;
-        addMessage("assistant", "请在右上角设置中选择智谱或 OpenRouter，并填写对应的 API Key。免费模型也需要 Key。");
+        addMessage("assistant", "请在右上角设置中填写所选供应商的 API Key。");
       }
     } else if (result.reason === "http") {
       addMessage("assistant", `API key 校验失败（HTTP ${result.status}）：key 可能无效或已过期。`);
@@ -1664,7 +1816,8 @@
   });
   $("send").addEventListener("click", onSend);
   stopReplyBtn.addEventListener("click", () => { syncConversation(); stopReply(); });
-  $("import").addEventListener("click", importToLeetNote);
+  $("import").addEventListener("click", () => importToLeetNote());
+  goteSaveImportButton.addEventListener("click", () => importToLeetNote(true));
   $("start-leetnote").addEventListener("click", startLeetNote);
   $("clear").title = "清除本题已保存的对话和草稿";
   $("clear").addEventListener("click", clearConversation);
@@ -1688,23 +1841,36 @@
     if (document.hidden) flushConversationSave();
   });
   apiKeyInput.addEventListener("change", () => {
-    cfg.keys[currentProvider()] = apiKeyInput.value.trim();
+    const value = apiKeyInput.value.trim();
+    if (value) cfg.keys[currentProvider()] = value;
     saveCfg();
+    renderKeyInput();
+    verifyKey();
+  });
+  $("forget-key").addEventListener("click", () => {
+    cfg.keys[currentProvider()] = "";
+    saveCfg();
+    renderKeyInput();
     verifyKey();
   });
   providerSelect.addEventListener("change", () => {
     const p = providerSelect.value;
-    cfg.baseUrl = (PROVIDERS[p] || PROVIDERS.zhipu).baseUrl;
+    cfg.baseUrl = (PROVIDERS[p] || PROVIDERS.openai).baseUrl;
     baseUrlInput.value = cfg.baseUrl;
     // 换供应商：模型候选随之切换（fillModels 会把不在列表里的 cfg.model 换成第一项）
     fillModels(modelsForBase());
     // 载入该供应商自己的 key，避免把 A 家的 key 发到 B 家
-    apiKeyInput.value = providerKey(p);
+    renderKeyInput();
     saveCfg();
     verifyKey();
   });
   modelSelect.addEventListener("change", () => {
     cfg.model = modelSelect.value;
+    renderModelInfo();
+    saveCfg();
+  });
+  $("effort").addEventListener("change", event => {
+    cfg.reasoningEffort = event.target.value;
     renderModelInfo();
     saveCfg();
   });
@@ -1714,27 +1880,18 @@
     renderCodeChip(cfg.mode === "knowledge" && !codeRequested ? null : latestCodeContext);
   });
 
-  leetnoteUrlInput.addEventListener("change", () => {
-    cfg.leetnoteUrl = leetnoteUrlInput.value.trim() || DEFAULTS.leetnoteUrl;
-    saveCfg();
-  });
-  leetnoteTokenInput.addEventListener("change", () => {
-    cfg.leetnoteToken = leetnoteTokenInput.value.trim();
-    saveCfg();
-  });
-  includeAiEl.addEventListener("change", () => {
-    cfg.includeAi = includeAiEl.checked;
-    saveCfg();
-  });
+  leetnoteUrlInput.addEventListener("input", saveLeetNoteSettings);
+  leetnoteTokenInput.addEventListener("input", saveLeetNoteSettings);
+  includeAiEl.addEventListener("change", saveLeetNoteSettings);
 
   // Reflect stored config into the controls.
   providerSelect.value = currentProvider();
-  apiKeyInput.value = providerKey(currentProvider());
+  renderKeyInput();
   baseUrlInput.value = cfg.baseUrl;
   includeCodeEl.checked = cfg.includeCode;
 
   leetnoteUrlInput.value = cfg.leetnoteUrl;
-  leetnoteTokenInput.value = cfg.leetnoteToken;
+  leetnoteTokenInput.value = normalizeLeetNoteToken(cfg.leetnoteToken);
   includeAiEl.checked = cfg.includeAi;
   renderTabs();
   fillModels(modelsForBase());

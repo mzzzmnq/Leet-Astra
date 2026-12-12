@@ -1,4 +1,4 @@
-# Shared implementation for the per-user, fixed-action LeetNote launcher.
+# Shared implementation for the per-user, fixed-action Gote launcher.
 # This file has no installation or service-start side effects when imported.
 Set-StrictMode -Version Latest
 
@@ -67,7 +67,7 @@ function Set-OpenLeetLauncherRegistration {
     }
     $command = '"{0}" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{1}" "%1"' -f $PowerShellPath, $HandlerPath
     $null = New-Item -Path $OpenLeetProtocolKey -Force
-    Set-Item -LiteralPath $OpenLeetProtocolKey -Value 'URL:Leet Astra LeetNote Launcher'
+    Set-Item -LiteralPath $OpenLeetProtocolKey -Value 'URL:Leet Astra Gote Launcher'
     $null = New-ItemProperty -LiteralPath $OpenLeetProtocolKey -Name 'URL Protocol' -Value '' -PropertyType String -Force
     $null = New-ItemProperty -LiteralPath $OpenLeetProtocolKey -Name 'OpenLeetLauncher' -Value $OpenLeetLauncherOwner -PropertyType String -Force
     $null = New-ItemProperty -LiteralPath $OpenLeetProtocolKey -Name 'LeetNotePath' -Value $root -PropertyType String -Force

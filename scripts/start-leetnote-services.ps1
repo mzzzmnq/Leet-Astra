@@ -1,4 +1,4 @@
-# Called only by the local launcher with its registered LeetNote directory.
+# Called only by the local launcher with its registered Gote directory.
 # Let PostgreSQL finish startup/recovery before starting dependent services.
 param([Parameter(Mandatory)][string]$LeetNotePath)
 

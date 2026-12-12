@@ -8,3 +8,12 @@ node_modules/
 !/.env.example
 .DS_Store
 Thumbs.db
+
+# Local credentials and personal exports
+*.pem
+*.key
+*.p12
+*.pfx
+leetnote-[0-9]*-20*.json
+leetnote-[0-9]*-20*.md
+gote-chat-recovery*.json

@@ -121,7 +121,7 @@ test('each chat request receives the latest code through readProblem and buildSy
   });
   vm.runInContext(source.slice(source.indexOf('  function currentSlug()'), source.indexOf('  /* ------------------------------------------------------------- upstream API */')), context);
   installConversation(context);
-  vm.runInContext(source.slice(source.indexOf('  function buildSystem('), source.indexOf('  /* ---------------------------------------------------------- LeetNote export */')), context);
+  vm.runInContext(source.slice(source.indexOf('  function buildSystem('), source.indexOf('  /* ---------------------------------------------------------- Gote export */')), context);
   context.syncConversation(true);
   context.inputEl.value = 'Explain';
   await context.onSend();

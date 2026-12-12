@@ -7,7 +7,7 @@ function setup(extra = {}) {
   const context = vm.createContext({
     IS_DEMO: false, $: () => button, leetnoteBase: () => 'http://127.0.0.1:8080',
     addMessage: (_, text) => { const note = { textContent: text }; notes.push(note); return note; },
-    GM_xmlhttpRequest: request => { requests.push(request); request.onload({ status: 200, responseText: JSON.stringify({ service: request.url.includes(':8000') ? 'leetnote-ai' : 'leetnote-api', database: 'ok' }) }); },
+    GM_xmlhttpRequest: request => { requests.push(request); request.onload({ status: 200, responseText: request.url.includes(":5173") ? "<title>Gote</title>" : JSON.stringify({ service: request.url.includes(':8000') ? 'leetnote-ai' : 'leetnote-api', database: 'ok' }) }); },
     document: { body: { appendChild() {} }, createElement: () => { const link = { click() { links.push(this.href); }, remove() {} }; return link; } },
     setTimeout: fn => fn(), ...extra,
   });
@@ -47,7 +47,7 @@ test('startup continues beyond two minutes and accepts services that become read
     GM_xmlhttpRequest: request => {
       calls++;
       if (time === 0) request.onerror();
-      else request.onload({ status: 200, responseText: JSON.stringify({ service: request.url.includes(':8000') ? 'leetnote-ai' : 'leetnote-api', database: 'ok' }) });
+      else request.onload({ status: 200, responseText: request.url.includes(":5173") ? "<title>Gote</title>" : JSON.stringify({ service: request.url.includes(':8000') ? 'leetnote-ai' : 'leetnote-api', database: 'ok' }) });
     },
   });
   await h.context.startLeetNote();
@@ -63,4 +63,12 @@ test('startup timeout identifies unavailable services and points to launcher log
   assert.match(h.notes[0].textContent, /未能确认全部服务就绪/);
   assert.match(h.notes[0].textContent, /openleet-leetnote.start.err.log/);
   assert.equal(h.button.disabled, false);
+});
+
+
+test('Gote frontend title is verified and unrelated local pages are rejected', async () => {
+ for (const [title, expected] of [['Gote', true], ['LeetNote', true], ['Unrelated app', false]]) {
+  const h = setup({ GM_xmlhttpRequest: request => request.onload({status:200,responseText: request.url.includes(':5173') ? `<title>${title}</title>` : JSON.stringify({service:request.url.includes(':8000')?'leetnote-ai':'leetnote-api',status:'ok',database:'ok'})}) });
+  assert.equal((await h.context.probeLeetNoteServices()).find(s=>s.name==='网页').ready,expected);
+ }
 });

@@ -17,8 +17,8 @@ function setup(saved) {
 test('retired OpenCode keys never migrate into a free provider', () => {
   const h=setup({baseUrl:'https://opencode.ai/zen/go/v1', model:'paid-model', apiKey:'old-secret', keys:{opencode:'old-secret',zhipu:'keep-zhipu'},mode:'knowledge',leetnoteToken:'keep-note'});
   const c=h.state();
-  assert.equal(c.model,'glm-4.7-flash');
-  assert.equal(c.keys.zhipu,'keep-zhipu');
+  assert.equal(c.model,'nvidia/nemotron-3-ultra-550b-a55b:free');
+  assert.equal(c.keys.zhipu,undefined);
   assert.equal(c.keys.openrouter,'');
   assert.equal(c.apiKey,'');
   assert.equal(c.keys.opencode,undefined);
@@ -26,19 +26,20 @@ test('retired OpenCode keys never migrate into a free provider', () => {
   assert.equal(c.leetnoteToken,'keep-note');
   assert.ok(!JSON.stringify(h.writes).includes('old-secret'));
 });
-test('legacy recognized keys survive and unsupported models become free models', () => {
+test('retired Zhipu credentials do not transfer to OpenAI or OpenRouter', () => {
   const h=setup({baseUrl:'https://open.bigmodel.cn/api/paas/v4/',apiKey:'legacy-zhipu',model:'glm-4.7'});
-  assert.equal(h.state().keys.zhipu,'legacy-zhipu');
-  assert.equal(h.state().model,'glm-4.7-flash');
+  assert.deepEqual(h.state().keys,{openai:'',openrouter:''});
+  assert.equal(h.state().baseUrl,'https://openrouter.ai/api/v1');
 });
 test('OpenRouter keeps its own key and uses explicit free ID without subscription headers', async () => {
-  const h=setup({baseUrl:'https://openrouter.ai/api/v1',keys:{zhipu:'z-secret',openrouter:'r-secret'},model:'cohere/north-mini-code:free'});
+  const h=setup({baseUrl:'https://openrouter.ai/api/v1',keys:{openai:'g-secret',openrouter:'r-secret'},model:'recursive/flint-v1.1:free',reasoningEffort:'high'});
   const tokens=[], reasoning=[];
   await h.context.directChat({model:h.state().model,messages:[],provider:{max_price:{prompt:1,completion:2,request:3}}},x=>tokens.push(x),x=>reasoning.push(x));
   assert.equal(h.requests[0].url,'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(h.requests[0].headers.authorization,'Bearer r-secret');
   assert.equal(h.requests[0].headers['x-opencode-session'],undefined);
-  assert.equal(JSON.parse(h.requests[0].data).model,'cohere/north-mini-code:free');
+  assert.equal(JSON.parse(h.requests[0].data).model,'recursive/flint-v1.1:free');
+  assert.equal(JSON.parse(h.requests[0].data).reasoning_effort,undefined);
   assert.deepEqual(JSON.parse(h.requests[0].data).provider, {max_price:{prompt:0,completion:0,request:0}});
   assert.deepEqual(tokens,['ok']);
   assert.deepEqual(reasoning,['think']);
@@ -47,9 +48,9 @@ test('OpenRouter keeps its own key and uses explicit free ID without subscriptio
 });
 test('unknown endpoint credentials are cleared before choosing a supported endpoint', () => {
   const h=setup({baseUrl:'https://example.org/api',apiKey:'unrelated-secret'});
-  assert.equal(h.state().keys.zhipu,'');
+  assert.deepEqual(h.state().keys,{openai:'',openrouter:''});
   assert.equal(h.state().apiKey,'');
-  assert.equal(h.state().baseUrl,'https://open.bigmodel.cn/api/paas/v4');
+  assert.equal(h.state().baseUrl,'https://openrouter.ai/api/v1');
 });
 
 for (const model of ['minimax/minimax-m3.1-flash:free', 'minimax/minimax-m3.1-flash']) {
@@ -69,11 +70,22 @@ for (const model of ['minimax/minimax-m3.1-flash:free', 'minimax/minimax-m3.1-fl
   });
 }
 
-test('Zhipu requests retain their supported payload without OpenRouter routing fields', async () => {
-  const h=setup({keys:{zhipu:'test-key'}});
-  await h.context.directChat({model:h.state().model,messages:[]},()=>{},()=>{});
-  assert.equal(JSON.parse(h.requests[0].data).provider,undefined);
-  assert.equal(JSON.parse(h.requests[0].data).model,'glm-4.7-flash');
+test('OpenAI sends only its key and valid model-specific effort to the official endpoint', async () => {
+  for (const [model, selected, expected] of [
+    ['gpt-6.2-sol','high','high'], ['gpt-6.2-astra','none',undefined],
+    ['gpt-6.1-terra','none','none'], ['gpt-6-luna','',undefined],
+  ]) {
+    const h=setup({model,reasoningEffort:selected,keys:{openai:'openai-test',openrouter:'router-test'}});
+    await h.context.directChat({model,messages:[],provider:{},reasoning_effort:'unexpected'},()=>{},()=>{});
+    const request=h.requests[0], body=JSON.parse(request.data);
+    assert.equal(request.url,'https://api.openai.com/v1/chat/completions');
+    assert.equal(request.headers.authorization,'Bearer openai-test');
+    assert.equal(body.reasoning_effort,expected);
+    assert.equal(body.model,model);
+    assert.equal(body.provider,undefined);
+    await assert.rejects(h.context.directChat({model:'unknown',messages:[]},()=>{},()=>{}),/OpenAI/);
+    assert.equal(h.requests.length,1);
+  }
 });
 
 test('OpenRouter payment errors advise switching free models and retain the service error', () => {

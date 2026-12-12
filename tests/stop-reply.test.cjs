@@ -23,10 +23,10 @@ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 test('network cancellation calls GM abort and suppresses late stream/onload callbacks', async () => {
  const source=fs.readFileSync(path.join(__dirname,'../openleet.user.js'),'utf8');
  let callbacks,abortCount=0; const deltas=[];
- const context=vm.createContext({cfg:{keys:{zhipu:'test'}},currentProvider:()=> 'zhipu',chatUrl:()=> 'https://example.org',
+ const context=vm.createContext({cfg:{keys:{openai:'test'}},currentProvider:()=> 'openai',OPENAI_MODELS:[{id:'fake'}],effortFor:()=> '',chatUrl:()=> 'https://example.org',
  GM_xmlhttpRequest:opts=>{callbacks=opts;return {abort(){abortCount++;opts.onerror();}};}});
  vm.runInContext(source.slice(source.indexOf('  function errorText('),source.indexOf('  // Presence only;')),context);
- const control={}; const pending=context.directChat({},x=>deltas.push(x),()=>{},control);
+ const control={}; const pending=context.directChat({model:'fake',messages:[]},x=>deltas.push(x),()=>{},control);
  const rejected=assert.rejects(pending,{name:'AbortError'});
  control.cancel();control.cancel();
  callbacks.onprogress({responseText:'data: {"choices":[{"delta":{"content":"late"}}]}\n\n'});

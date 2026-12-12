@@ -2,7 +2,7 @@
 
 Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它在 LeetCode 题目页右下角加入 AI 对话面板，读取当前题目和编辑器代码，帮助你获得提示、理解代码和排查错误。
 
-**安装即可使用，无需部署后端。** AI 对话需要配置自己的模型服务 API Key，逐行调试可直接使用。当前版本为 **3.6.1**，内置智谱 GLM 和 OpenRouter 免费模型入口，可选对接本机 LeetNote 保存笔记。
+**3.8.1** 支持 OpenAI GPT 和 OpenRouter 免费模型。五项 AI 功能共用所选模型，逐行调试可直接使用。可选对接本机 Gote 保存笔记。各功能发送的完整指令见 [AI 提示词](AI-PROMPTS.md)。
 
 ## 目录
 
@@ -13,7 +13,7 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 - [Python 3 逐行调试](#python-3-逐行调试)
 - [供应商与模型配置](#供应商与模型配置)
 - [题目与代码如何读取](#题目与代码如何读取)
-- [存入 LeetNote](#存入-leetnote)
+- [存入 Gote](#存入-gote)
 - [数据存储与请求流向](#数据存储与请求流向)
 - [离线演示](#离线演示)
 - [常见问题](#常见问题)
@@ -38,8 +38,8 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 | 回答展示 | 支持基础 Markdown、代码块复制，以及服务返回的推理内容折叠展示 |
 | 跟随明暗主题 | 聊天、设置和调试区随页面主题切换；页面无明确标记时跟随系统 |
 | 轻量动画 | 窗口淡入淡出、消息入场与按钮反馈；遵循系统“减少动态效果”设置 |
-| 供应商切换 | 智谱与 OpenRouter 分别保存 Key，切换时调整接口地址和模型选项 |
-| LeetNote 导出 | 将题目信息、读取到的代码和可选的最近一次 AI 回答提交到 LeetNote |
+| 模型与思考强度 | 切换 GPT 模型和可用的思考强度，或选用 OpenRouter 免费模型。两家分别保存 Key |
+| Gote 导出 | 将题目信息、读取到的代码和可选的最近一次 AI 回答提交到 Gote |
 
 脚本匹配 `leetcode.com`、`leetcode.cn` 及其 `www` 域名下的 `/problems/*` 页面。页面结构变化可能影响读取结果。
 
@@ -50,6 +50,8 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 在浏览器中安装并启用 [Tampermonkey](https://www.tampermonkey.net/)。实际调用模型依赖它提供的 `GM_xmlhttpRequest` 等接口。
 
 ### 2. 安装 Leet Astra
+
+Windows 本地项目可双击 `Install-Leet-Astra.cmd`。它会在本机临时提供当前脚本并打开 Edge，在 Tampermonkey 中确认安装或更新。更新完成后刷新力扣题目页。
 
 打开 [脚本源文件](https://github.com/mzzzmnq/leet-astra/blob/main/openleet.user.js)，或尝试打开 [原始脚本安装链接](https://raw.githubusercontent.com/mzzzmnq/leet-astra/main/openleet.user.js)。
 
@@ -64,7 +66,7 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 4. 选择供应商，填写该供应商的 **API Key**。
 5. 检查模型选项，点击输入框外部使设置生效，然后发送一条消息验证。
 
-默认配置为智谱接口和 `glm-4.7-flash`。模型能否使用、额度及价格由供应商决定；脚本中的模型名称或“免费”标签不代表实时服务承诺。
+新安装默认选中 OpenAI 与 GPT-6.2 Sol。使用 Pro 赠送额度时，先在 ChatGPT 设置的 Billing → API credits 里领取，再填入该 API 组织下创建的项目 Key。[领取说明](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) · [创建 Key](https://platform.openai.com/api-keys)
 
 ## 更新脚本
 
@@ -75,7 +77,7 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 3. 找到原有的 **openleet · 题目 AI 助手**（更新后为 **Leet Astra**），点击名称进入编辑页面。
 4. 全选旧代码，粘贴新代码，按 **Ctrl+S** 保存。
 5. 刷新已经打开的 LeetCode 题目页面。
-6. 如需确认版本，检查脚本头部的 `@version`，本版应为 `3.6.1`。
+6. 如需确认版本，检查脚本头部的 `@version`，本版应为 `3.8.1`。
 
 只替换同一脚本的源码，配置和 API Key 通常会保留。不要为了更新先删除原脚本；删除时清理脚本数据可能丢失设置。也不要同时启用多个 Leet Astra 副本。
 
@@ -110,11 +112,11 @@ Leet Astra 是一个运行在 Tampermonkey（油猴）中的用户脚本。它�
 | 读取当前代码 | 只读取编辑器内容，不读取题目；Python 知识点模式也可使用 |
 | ✕ | 隐藏助手面板 |
 | 设置 → 字号 A− / A+ | 调整对话正文、代码和输入框字号，范围 12–22 px，默认 14 px，自动保存；刷新后恢复 |
-| 底部 更多 | 展开「存入 LeetNote」「启动 LeetNote」菜单 |
+| 底部 更多 | 展开「存入 Gote」「启动 Gote」菜单 |
 | ⚙ → 完成 | 打开或关闭独立滚动的设置面板，也可按 Esc 关闭 |
 | 拖动顶部标题栏 | 将整个对话框移动到页面可见区域内，自动记住位置 |
 | 双击顶部标题栏 | 恢复右下角默认位置 |
-| 把当前编辑器里的代码发给模型 | 控制 AI 请求是否附带自动读取的代码；不影响手动输入，也不控制 LeetNote 导出 |
+| 把当前编辑器里的代码发给模型 | 控制 AI 请求是否附带自动读取的代码；不影响手动输入，也不控制 Gote 导出 |
 
 ### 给当前代码添加批注
 
@@ -197,23 +199,14 @@ nums = [2, 7, 11, 15], target = 9
 
 ## 供应商与模型配置
 
-当前仅提供智谱和 OpenRouter 免费模型，接口地址由供应商自动设置。点击聊天区顶部的当前模型，或 **⚙ → 模型连接**，即可切换供应商和模型。Key 分别保存；设置中提供对应平台的 Key 创建入口。
+点击聊天区的模型名或打开 **⚙ → 模型连接**。选择模型后，GPT 会显示对应的思考强度。选“模型默认”时由服务决定，设置会应用到下一次发送。
 
-| 供应商 | 免费模型 | 适用方向 |
-| --- | --- | --- |
-| 智谱 | GLM-4.7-Flash（默认） | 中文题解、代码解释 |
-| OpenRouter | Nemotron 3 Ultra `:free` | 复杂推理、排错 |
-| OpenRouter | North Mini Code `:free` | 专门面向代码生成与软件工程 |
+| 供应商 | 模型 |
+| --- | --- |
+| OpenAI | GPT-6.2 Sol、GPT-6.2 Astra、GPT-6.1 Terra、GPT-6 Luna |
+| OpenRouter | Nemotron 3 Ultra、Flint 1.1，均使用 `:free` 版本 |
 
-选型核验日期：**2026-10-24**。Nemotron 3 Ultra 和 North Mini Code 的免费 ID、零输入/输出价格已通过 [官方模型目录](https://openrouter.ai/api/v1/models) 核对。智谱的 [官方公告](https://www.zhipuai.cn/zh/news/148) 确认 GLM-4.7-Flash 免费，且旧 4.5-Flash 已由它替代。
-
-OpenRouter 需要注册账户并创建自己的 API Key，OpenCode Go 的订阅和 Key 无法通用。免费服务有请求次数、速率和容量限制，具体以 [官方额度说明](https://openrouter.ai/docs/api-reference/limits) 和账户显示为准。候选列表固定在脚本中，免费模型下架或限流时会显示请求错误，请手动切换；脚本使用明确的 `:free` ID，并通过 [OpenRouter 价格上限](https://openrouter.ai/docs/guides/routing/provider-selection#max-price) 将输入、输出和单次请求价格限制为零。没有符合价格限制的线路时，请求会失败；出现 HTTP 402 时会提示切换免费模型。
-
-MiniMax M3.1 Flash 的限时免费活动已于 **2026-10-22** 结束，见 [官方模型页公告](https://openrouter.ai/minimax/minimax-m3.1-flash%3Afree)。3.3.3 已移除此选项；原先选中 MiniMax 的配置会自动切换为 Nemotron 3 Ultra 免费版，并保留 OpenRouter Key。
-
-升级时会清除插件中保存的 OpenCode Key，并将原 OpenCode 接口切换到智谱；已保存的智谱 Key、对话与笔记设置保留。旧付费模型选择自动改为免费候选。此操作影响插件本地配置，订阅续费设置仍需在供应商账户中管理。
-
-请求使用 Chat Completions：智谱 `https://open.bigmodel.cn/api/paas/v4/chat/completions`，OpenRouter `https://openrouter.ai/api/v1/chat/completions`。初始化只检查 Key 是否填写，真正的认证和模型可用性由发送消息验证。对话超时为 180 秒。
+OpenAI 请求发往 `https://api.openai.com/v1/chat/completions`。OpenRouter 使用自己的 Key 和零价格路由限制。升级前使用智谱或已停用供应商的配置会转到 OpenRouter 免费模型，可在设置里切换到 OpenAI。脚本仅保留当前支持的供应商凭据。2026-12-04 已核对 [OpenRouter 官方模型目录](https://openrouter.ai/api/v1/models)。
 
 ## 题目与代码如何读取
 
@@ -229,41 +222,41 @@ MiniMax M3.1 Flash 的限时免费活动已于 **2026-10-22** 结束，见 [官�
 
 目前给模型附带的题目描述和自动读取代码各最多 **8,000 字符**。面板显示的是读取到的代码字符数，不能据此判断长代码是否已完整发送。
 
-## 存入 LeetNote
+## 存入 Gote
 
-这是可选功能，不影响 AI 对话。需要自行运行支持 `/api/v1/import/note` 的 [LeetNote](https://github.com/mzzzmnq/leetnote) 服务。
+这是可选功能，不影响 AI 对话。需要自行运行支持 `/api/v1/import/note` 的 [Gote](https://github.com/mzzzmnq/gote) 服务。
 
 ### 配置步骤
 
-1. 启动 LeetNote，并按服务端说明生成访问令牌。原有配套命令示例为：
+1. 启动 Gote，并按服务端说明生成访问令牌。原有配套命令示例为：
 
    ```powershell
    cd leetnote-api
    go run ./cmd/token -user <你的用户名> -name "Leet Astra 插件"
    ```
 
-   命令在 LeetNote 项目中执行，不是在 Leet Astra 目录中执行；具体以所用服务端版本为准。
+   命令在 Gote 项目中执行，不是在 Leet Astra 目录中执行；具体以所用服务端版本为准。
 
-2. 在 Leet Astra 的 **⚙** 中填写 **LeetNote 地址**（默认 `http://127.0.0.1:8080`）和 **LeetNote 令牌**。
+2. 在 Leet Astra 的 **⚙** 中填写 **Gote API 地址**（默认 `http://127.0.0.1:8080`）和 **Gote 令牌**。
 3. 按需勾选 **导入时把最近一次 AI 讲解写进笔记正文**。
-4. 展开底部 **LeetNote** 菜单，点击 **存入 LeetNote**，查看面板中的成功或错误提示。
+4. 展开底部 **更多** 菜单，点击 **存入 Gote**，查看面板中的成功或错误提示。
 
 ### 从助手启动本机全部服务（Windows）
 
-面板中的 **启动 LeetNote** 会调用本机启动器，先通过 LeetNote 的 PostgreSQL 启动函数等待数据库能够接受连接（最多 120 秒），成功后再执行项目已有的 `start-all.ps1 -Quiet`。数据库未就绪时会停止后续启动并记录错误，避免数据库仍在恢复时 API 提前启动失败。它会启动 PostgreSQL、可选的 Redis、Go API、AI 服务和网页，已运行的服务会跳过。启动不会自动导入笔记；看到就绪提示后，再点击 **存入 LeetNote**。
+面板中的 **启动 Gote** 会调用本机启动器，先通过 Gote 的 PostgreSQL 启动函数等待数据库能够接受连接（最多 120 秒），成功后再执行项目已有的 `start-all.ps1 -Quiet`。数据库未就绪时会停止后续启动并记录错误，避免数据库仍在恢复时 API 提前启动失败。它会启动 PostgreSQL、可选的 Redis、Go API、AI 服务和网页，已运行的服务会跳过。启动不会自动导入笔记；看到就绪提示后，再点击 **存入 Gote**。
 
 **从旧版升级启动器时，除了更新油猴脚本，还需更新本机 Leet Astra 仓库的整个 `scripts/` 目录（例如在该目录运行 `git pull`）。** 只更新油猴脚本不会更新 Windows 本机启动逻辑。项目路径未变时无需重新注册协议。
 
-首次需要在本机安装一次启动器。在 Leet Astra 目录运行（将路径换成你的 LeetNote 项目）：
+安装器会优先复用已注册项目路径，再检查同级 `gote` / `leetnote` 目录；也可以用 `-GotePath` 显式指定。首次需要在本机安装一次启动器。在 Leet Astra 目录运行（将路径换成你的 Gote 项目）：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-leetnote-launcher.ps1 -LeetNotePath "D:\Projects\leetnote"
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-gote-launcher.ps1 -GotePath "D:\Projects\gote"
 ```
 
-启动器仅注册当前 Windows 用户的 `openleet-leetnote://start` 协议，无需管理员权限，并调用安装时指定的 LeetNote 项目；网页不能通过该协议传入命令或更换路径。请保留 Leet Astra 目录；项目移动后重新运行安装命令。卸载启动器不会停止服务：
+启动器仅注册当前 Windows 用户的 `openleet-leetnote://start` 协议，无需管理员权限，并调用安装时指定的 Gote 项目；网页不能通过该协议传入命令或更换路径。请保留 Leet Astra 目录；项目移动后重新运行安装命令。卸载启动器不会停止服务：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-leetnote-launcher.ps1 -Uninstall
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-gote-launcher.ps1 -Uninstall
 ```
 
 点击启动时，浏览器可能要求允许打开外部应用。助手最多等待四分钟，检查默认端口的 API / 数据库（8080）、AI（8000）和网页（5173）。Redis 为可选服务，不属于页面就绪判断。服务日志位于 `%TEMP%\leetnote-logs`，启动器日志位于 `%TEMP%\openleet-leetnote.launcher.log`，启动输出和错误分别为 `%TEMP%\openleet-leetnote.start.out.log`、`%TEMP%\openleet-leetnote.start.err.log`。未安装启动器、取消浏览器提示或服务启动失败时，会提示超时；请按提示检查对应服务和启动器日志。
@@ -276,7 +269,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-leetnote-launche
 - 当前读取到的非空代码，以及识别到的语言。
 - 可选的最近一次成功 AI 回答，作为 Markdown 笔记正文。
 
-脚本将数据发送到 `<LeetNote 地址>/api/v1/import/note`，展示服务端返回的新建、更新及关联结果。重复导入如何合并笔记由 LeetNote 服务端决定。题目完整描述目前不作为独立字段导出。
+脚本将数据发送到 `<Gote 地址>/api/v1/import/note`，展示服务端返回的新建、更新及关联结果。重复导入如何合并笔记由 Gote 服务端决定。题目完整描述目前不作为独立字段导出。
 
 **当前导出尚未阻止不完整代码片段提交。** 如果读取提示代码不完整，请先确认完整代码能够读取，再导出，避免把片段保存为解法。
 
@@ -286,12 +279,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-leetnote-launche
 LeetCode 题目页面
   └─ Leet Astra 用户脚本
        ├─ GM_xmlhttpRequest → 所配置的模型接口
-       └─ GM_xmlhttpRequest → 所配置的 LeetNote 服务（点击导出时）
+       └─ GM_xmlhttpRequest → 所配置的 Gote 服务（点击导出时）
 ```
 
-- 正常 Tampermonkey 环境中，设置、供应商 Key、LeetNote 令牌和按题目保存的对话通过 `GM_getValue` / `GM_setValue` 存储。
+- 正常 Tampermonkey 环境中，设置、供应商 Key、Gote 令牌和按题目保存的对话通过 `GM_getValue` / `GM_setValue` 存储。
 - AI 请求包含当前题目上下文、可选代码及保留的对话历史，发送至配置的模型接口；本项目不提供中转服务器。
-- LeetNote 令牌用于发往所配置 LeetNote 服务的请求。
+- Gote 令牌用于发往所配置 Gote 服务的请求。
 - 缺少 GM 存储接口时，代码保留了使用 `localStorage` 的降级方式；离线演示也使用 `localStorage`，不应在演示页填写真实密钥。
 
 `GM_xmlhttpRequest` 通过脚本管理器发起跨域请求，避免普通页面 `fetch` 受到目标服务 CORS 配置限制。源码的 `@connect *` 用于兼容手动配置接口地址，并另列了 `127.0.0.1` 和 `localhost`。
@@ -315,7 +308,7 @@ python -m http.server 8000 --bind 127.0.0.1
 
 然后访问 `http://127.0.0.1:8000/demo.html?ocleet=1`。
 
-演示回答是预置内容，不会随提问或代码变化而重新推理，也不模拟成功导出到 LeetNote。演示页每次加载都会初始化演示配置。
+演示回答是预置内容，不会随提问或代码变化而重新推理，也不模拟成功导出到 Gote。演示页每次加载都会初始化演示配置。
 
 ## 常见问题
 
@@ -333,7 +326,7 @@ python -m http.server 8000 --bind 127.0.0.1
 | 状态正常但发送失败 | 初始化检查 Key 是否已填写，实际对话才验证认证和模型 |
 | 180 秒超时或网络错误 | 检查目标地址、网络连接和服务可用性 |
 | 没有逐字显示回答 | 脚本管理器可能缓冲了响应，需等待完整返回；也可能是服务返回格式不兼容 |
-| LeetNote 导出失败 | 检查服务是否启动、地址和令牌是否正确；401 表示令牌校验失败 |
+| Gote 导出失败 | 检查服务是否启动、地址和令牌是否正确；401 表示令牌校验失败 |
 
 反馈问题时，建议提供脚本版本、浏览器和脚本管理器版本、题目链接、操作步骤，以及面板错误提示。不要附上真实 API Key 或令牌。
 
@@ -359,7 +352,7 @@ Leet Astra/
 
 安装发布脚本无需构建。开发时，`debugger/` 保存 Python 执行引擎、用例读取、Worker 与界面源码，`ui/theme.js` 保存主题联动逻辑，`ui/motion.js` 保存窗口动画逻辑；修改后运行 `node scripts/build-debugger.cjs`，将源码嵌入 `openleet.user.js`。请同时提交源码和生成的脚本。无需安装 npm 依赖，测试使用 Node.js 内置模块；Python 引擎测试需要本机 Python 3，可通过 `PYTHON` 环境变量指定可执行文件。
 
-`scripts/` 包含 Windows LeetNote 启动器的安装、协议处理和公共实现。启动器测试需要 Windows PowerShell 环境；不安装协议，也不启动真实服务。
+`scripts/` 包含 Windows Gote 启动器的安装、协议处理和公共实现。启动器测试需要 Windows PowerShell 环境；不安装协议，也不启动真实服务。
 
 ```sh
 # 修改 debugger/ 后重新打包，并检查生成文件一致性
@@ -404,16 +397,19 @@ git diff --check
 ## 已知限制
 
 - 题目和编辑器识别依赖 LeetCode 页面结构及可访问接口，站点更新可能影响兼容性。
-- DOM 降级读取仅覆盖已渲染片段；LeetNote 导出尚未阻止这类片段提交。
+- DOM 降级读取仅覆盖已渲染片段；Gote 导出会阻止不完整代码片段提交，并提示重新读取。
 - 自动附带的题目描述和代码各截取前 8,000 字符，当前没有独立的长内容截断提示。
 - 每题保存最近 200 条消息，发送给模型的历史最多 24 条；多标签页同时修改同题暂不实时合并。
 - 生成时可点击 **停止回答**，取消浏览器请求并保留已收到的文字；清空、切题和关闭页面也会取消请求。服务端已完成的处理仍可能计入额度。
-- 流式解析当前按 LF 空行分帧，对仅使用 CRLF 分隔的事件流仍需完善兼容。
 - 模型列表采用核验时的固定候选，服务商后续调整免费额度或下线模型时需要更新脚本。
 
 普通聊天（Python 知识点模式除外）支持附带题目示例、手动测试用例及运行结果。分析新增用例时，请在力扣选择该用例并运行，展开测试结果后点击 **读取测试用例**，核对预览再提问。读取后使用该快照，重新运行或修改用例后请再次点击读取。未渲染的其他用例页签需要切换后再读取。
 
 ## 版本记录
+
+### 3.8.0
+
+五项 AI 功能均支持 OpenAI。模型连接新增思考强度选择。免费模型目录更新为 Nemotron 3 Ultra 和 Flint 1.1。
 
 ### 3.5.0
 
@@ -507,7 +503,7 @@ git diff --check
 
 ### 2.8.0
 
-- 重新整理界面：五种模式合并为下拉选择，读取操作与状态放入「题目与代码」，LeetNote 操作收进底部菜单，为聊天留出更多空间。
+- 重新整理界面：五种模式合并为下拉选择，读取操作与状态放入「题目与代码」，Gote 操作收进底部菜单，为聊天留出更多空间。
 - 新增顶部字号调节，正文、代码和输入框同步调整，自动保存选择。
 - 设置改为独立滚动面板，修复输入框尺寸和窄窗口边界，保留拖动、对话保存及全部原有功能。
 
@@ -524,11 +520,11 @@ git diff --check
 ### 2.6.0
 
 - 助手对话框支持拖动标题栏移动，刷新后恢复位置，窗口缩小时自动限制在可见范围；双击标题栏恢复默认位置。
-- 增加「启动 LeetNote」按钮，通过 Windows 本机启动器调用项目的一键启动脚本，并检查各服务就绪状态。
+- 增加「启动 Gote」按钮，通过 Windows 本机启动器调用项目的一键启动脚本，并检查各服务就绪状态。
 
 - 将读取操作拆成“读取题目”和“读取当前代码”两个控件，分别显示题目与代码状态。
 - Python 知识点模式支持主动读取当前代码，发送时获取最新内容。
-- 自动读取题目不再访问编辑器；LeetNote 导出仍会分别读取并组合题目信息和代码。
+- 自动读取题目不再访问编辑器；Gote 导出仍会分别读取并组合题目信息和代码。
 - 补充独立读取控件与上下文回归测试。
 
 ### 2.5.0
@@ -560,3 +556,17 @@ git diff --check
 
 - 提供智谱 GLM / OpenCode Go 供应商切换。
 - 按内置供应商分别保存 API Key，并联动接口地址与模型候选。
+
+
+### Gote 兼容说明（3.7.1）
+
+Gote 是原 LeetNote 项目。力扣题目仍通过 `POST /api/v1/import/note` 存入 **刷题笔记**，不会写入首页的通用学习笔记或自建分支。API 地址默认 `http://127.0.0.1:8080`，令牌仍使用 `ln_` 前缀。在 Gote 的 `leetnote-api` 目录执行 `go run ./cmd/token -user <用户名> -name LeetAstra` 生成令牌。
+
+升级保留已存的地址、令牌和导出选项。配置键、`openleet-leetnote://start` 启动协议和现有脚本文件名保留，以兼容已安装的启动器；产品界面使用 Gote 名称。Gote 后端目前仍返回 `leetnote-api` / `leetnote-ai` 服务标识。
+
+
+### 点击存入后打开设置
+
+这表示当前脚本没有保存 Gote 令牌，尚未发送笔记导入请求。输入框里灰色的 `ln_…` 只是占位提示。展开 Gote 连接设置，填写完整令牌后点击“保存并存入 Gote”。保存成功后到 Gote 的“刷题笔记”查看；首页的学习记录不会因此变化。
+
+如果设置仍显示“LeetNote 令牌”，请更新油猴中原有的 Leet Astra 脚本并刷新力扣页面，检查不要同时启用旧副本。升级同一脚本可保留配置；新安装副本不会共享旧脚本的油猴存储。

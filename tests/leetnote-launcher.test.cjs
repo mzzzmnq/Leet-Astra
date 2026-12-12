@@ -75,7 +75,7 @@ function Start-Process {
 `;
 
 function runPowerShell(code, options = {}) {
-  const encoded = Buffer.from(`$ErrorActionPreference='Stop'\n. ${quote(library)}\n${mocks}\n${code}`, 'utf16le').toString('base64');
+  const encoded = Buffer.from(`$ErrorActionPreference='Stop'\n[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n. ${quote(library)}\n${mocks}\n${code}`, 'utf16le').toString('base64');
   const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
     encoding: 'utf8', windowsHide: true, timeout: 20000, ...options,
   });
@@ -85,14 +85,14 @@ function runPowerShell(code, options = {}) {
   return JSON.parse(lines.at(-1));
 }
 
-function withProject(callback) {
+function withProject(callback, projectName = "Leet Note's project") {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'openleet launcher test '));
-  const project = path.join(temporary, "Leet Note's project");
+  const project = path.join(temporary, projectName);
   fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(project, 'start-all.ps1'), "throw 'Fixture must never execute.'");
   fs.writeFileSync(path.join(project, 'scripts', 'services.ps1'), '# fixture');
   fs.writeFileSync(path.join(project, 'scripts', 'postgres.ps1'), '# fixture');
-  try { return callback(project, temporary); }
+  try { return callback(fs.realpathSync.native(project), temporary); }
   finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 }
 
@@ -107,6 +107,7 @@ test('launcher registration quotes paths and only writes the current-user protoc
       Command=$global:registry[(Join-Path $OpenLeetProtocolKey 'shell\\open\\command')].DefaultValue;
       LaunchCount=$global:launches.Count } | ConvertTo-Json -Compress -Depth 5`);
   assert.equal(result.Root.LeetNotePath, project);
+  assert.equal(result.Root.DefaultValue, 'URL:Leet Astra Gote Launcher');
   assert.equal(result.Root['URL Protocol'], '');
   assert.equal(result.Root.OpenLeetLauncher, 'openleet-fixed-start-v1');
   assert.ok(result.Keys.every(key => key.startsWith('HKCU:\\Software\\Classes\\openleet-leetnote')));
@@ -192,6 +193,37 @@ test('installer -WhatIf validates the project and leaves registry unchanged', op
     & ${quote(installer)} -LeetNotePath ${quote(project)} -WhatIf | Out-Null
     @{ RegistryCount=$global:registry.Count; LaunchCount=$global:launches.Count } | ConvertTo-Json -Compress`);
   assert.equal(result.RegistryCount, 0);
+  assert.equal(result.LaunchCount, 0);
+}));
+
+function copyInstallerToWorkspace(workspace) {
+  const scripts = path.join(workspace, 'Leet Astra', 'scripts');
+  fs.mkdirSync(scripts, { recursive: true });
+  for (const file of [installer, library, handler]) {
+    fs.copyFileSync(file, path.join(scripts, path.basename(file)));
+  }
+  return path.join(scripts, path.basename(installer));
+}
+
+for (const checkout of ['Gote', 'leetnote']) {
+  test(`installer finds a sibling ${checkout} checkout by default`, options, () => withProject((project, temporary) => {
+    const fixtureInstaller = copyInstallerToWorkspace(temporary);
+    const result = runPowerShell(`
+      & ${quote(fixtureInstaller)} | Out-Null
+      @{ Root=$global:registry[$OpenLeetProtocolKey].LeetNotePath; LaunchCount=$global:launches.Count } | ConvertTo-Json -Compress
+    `);
+    assert.equal(result.Root, project);
+    assert.equal(result.LaunchCount, 0);
+  }, checkout));
+}
+
+test('reinstalling without a path keeps a valid existing registration', options, () => withProject((project, temporary) => {
+  const fixtureInstaller = copyInstallerToWorkspace(temporary);
+  const result = runPowerShell(`${setup(project)}
+    & ${quote(fixtureInstaller)} | Out-Null
+    @{ Root=$global:registry[$OpenLeetProtocolKey].LeetNotePath; LaunchCount=$global:launches.Count } | ConvertTo-Json -Compress
+  `);
+  assert.equal(result.Root, project);
   assert.equal(result.LaunchCount, 0);
 }));
 

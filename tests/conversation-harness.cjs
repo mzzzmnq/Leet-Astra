@@ -49,7 +49,7 @@ function setup(saved = new Map(), options = {}) {
   vm.runInContext(source.slice(source.indexOf('  const BASE_SYSTEM ='), source.indexOf('  /* ---------------------------------------------------------------- markdown */')), context);
   installConversation(context);
   vm.runInContext(source.slice(source.indexOf('  function renderCodeChip('), source.indexOf('  const WELCOME =')), context);
-  vm.runInContext(source.slice(source.indexOf('  function buildSystem('), source.indexOf('  /* ---------------------------------------------------------- LeetNote export */')), context);
+  vm.runInContext(source.slice(source.indexOf('  function buildSystem('), source.indexOf('  /* ---------------------------------------------------------- Gote export */')), context);
   vm.runInContext(source.slice(source.indexOf('  inputEl.addEventListener("input"'), source.indexOf('  apiKeyInput.addEventListener')), context);
   context.syncConversation(true);
   return {
